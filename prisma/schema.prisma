@@ -1,0 +1,117 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id         String  @id @default(uuid())
+  email      String  @unique
+  password   String
+  externalId String? @map("external_id")
+
+  subscriptions UserSubscription[]
+  payments      Payment[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([externalId])
+  @@map("users")
+}
+
+model Subscription {
+  id         String   @id @default(uuid())
+  name       String   @unique
+  price      Float
+  duration   Int?
+  features   String[]
+  externalId String?  @unique @map("external_id")
+
+  userSubscriptions UserSubscription[]
+
+  @@map("subscriptions")
+}
+
+model UserSubscription {
+  id     String @id @default(uuid())
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id])
+
+  subscriptionId String?       @map("subscription_id")
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id])
+
+  status           EnumSubscriptionStatus
+  currentPeriodEnd DateTime?              @map("current_period_end")
+  externalId       String?                @unique @map("external_id")
+
+  payments Payment[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([userId, status]) // Поиск активной подписки пользователя
+  @@index([currentPeriodEnd]) // Для крона, проверяющего истекшие
+  @@map("user_subscriptions")
+}
+
+model Payment {
+  id                String @id @default(uuid())
+  externalPaymentId String @unique @map("external_payment_id")
+
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id])
+
+  subscriptionId String?           @map("subscription_id")
+  subscription   UserSubscription? @relation(fields: [subscriptionId], references: [id])
+
+  amount   Float
+  currency String            @default("USD")
+  status   EnumPaymentStatus
+
+  payload Json?
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+model WebhookEvent {
+  id                   String    @id @default(uuid())
+  eventId              String    @unique @map("event_id") // id события от Stripe
+  type                 String // Тип события: invoice.paid, payment_intent.succeeded и т.д.
+  payload              Json // Полный payload события
+  processed            Boolean   @default(false) // Обработано ли событие
+  attempts             Int       @default(0) // Количество попыток обработки
+  error                String? // Ошибка обработки, если была
+  metadata             Json? // Дополнительные метаданные
+  receivedAt           DateTime  @default(now()) @map("received_at")
+  processedAt          DateTime? @map("processed_at")
+  requiresManualReview Boolean? //На случай если нужна ручная обработка
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([eventId, processed]) // Быстрая проверка дубликатов
+  @@index([type, processed, receivedAt]) // Для обработки по типам
+  @@index([processed, attempts]) // Для ретраев
+  @@map("webhook_events")
+}
+
+enum EnumPaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum EnumSubscriptionStatus {
+  ACTIVE
+  CANCELED
+  EXPIRED
+  PAST_DUE
+}
